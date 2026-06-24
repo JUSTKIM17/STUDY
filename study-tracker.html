@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<title>공부 등반 로그</title>
+<style>
+  :root{
+    --bg:#0E1726; --surface:#172134; --surface2:#1F2B42; --border:#2A3A56;
+    --text:#E8EEF7; --sub:#8294B2; --gold:#FFB627; --goldDim:#5C4517; --track:#243149;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  body{margin:0; background:var(--bg); color:var(--text);
+    font-family:system-ui,-apple-system,"Apple SD Gothic Neo","Noto Sans KR",sans-serif;
+    -webkit-font-smoothing:antialiased;}
+  .wrap{max-width:520px; margin:0 auto; padding:20px 16px 48px;}
+  .card{background:var(--surface); border:1px solid var(--border); border-radius:16px; padding:18px; margin-bottom:14px;}
+  h1{font-size:24px; font-weight:800; margin:2px 0 0; letter-spacing:-.5px;}
+  .eyebrow{font-size:12px; letter-spacing:2px; color:var(--gold); font-weight:700; text-transform:uppercase;}
+  .dday{background:var(--surface2); border:1px solid var(--border); border-radius:12px; padding:8px 12px; color:var(--sub); font-size:13px; cursor:pointer; text-align:right; line-height:1.2;}
+  .dday b{color:var(--gold); font-weight:800; font-size:16px; display:block;}
+  .dday span{font-size:10px;}
+  .hero{background:linear-gradient(160deg,var(--surface2),var(--surface)); padding:22px;}
+  .tnum{font-variant-numeric:tabular-nums;}
+  .big{font-size:52px; font-weight:800; color:var(--gold); letter-spacing:-2px; line-height:1;}
+  .track{height:10px; background:var(--track); border-radius:99px; overflow:hidden;}
+  .fill{height:100%; background:linear-gradient(90deg,var(--goldDim),var(--gold)); border-radius:99px; transition:width .4s;}
+  .row{display:flex; justify-content:space-between; align-items:center;}
+  .chip{padding:8px 14px; border-radius:999px; border:1px solid var(--border); background:transparent; color:var(--sub); font-size:14px; font-weight:600; cursor:pointer; transition:all .15s;}
+  .btn{width:100%; padding:15px; border-radius:12px; border:none; font-size:16px; font-weight:800; cursor:pointer;}
+  .btn-go{background:var(--gold); color:#1A1205;}
+  .btn-off{background:var(--track); color:var(--sub);}
+  input{padding:11px 12px; border-radius:10px; border:1px solid var(--border); background:var(--bg); color:var(--text); font-size:14px; outline:none; width:100%;}
+  input::placeholder{color:var(--sub);}
+  .label{font-size:14px; font-weight:700; margin-bottom:12px;}
+  .bars{display:flex; align-items:flex-end; gap:8px; height:140px;}
+  .bcol{flex:1; display:flex; flex-direction:column; align-items:center; gap:6px; height:100%; justify-content:flex-end;}
+  .bval{font-size:11px; color:var(--text); height:14px;}
+  .bbar{width:100%; border-radius:6px 6px 0 0; background:var(--track); transition:height .4s;}
+  .blab{font-size:12px; color:var(--sub);}
+  .dot{width:9px; height:9px; border-radius:99px; display:inline-block;}
+  .del{background:none; border:none; color:var(--sub); cursor:pointer; font-size:18px; padding:0 2px;}
+  .muted{color:var(--sub); font-size:13px;}
+  .warn{background:#3A2A12; border:1px solid var(--goldDim); color:var(--gold); border-radius:12px; padding:12px 14px; font-size:12.5px; margin-bottom:14px; line-height:1.5;}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.3}}
+  .live{width:9px; height:9px; border-radius:99px; background:var(--gold); animation:pulse 1.2s infinite; display:inline-block; margin-left:8px;}
+  @media (prefers-reduced-motion: reduce){*{animation:none!important; transition:none!important;}}
+</style>
+</head>
+<body>
+<div class="wrap" id="app"></div>
+
+<script>
+const C_SUB = "#8294B2";
+const DEFAULT_SUBJECTS = [
+  {name:"국어", color:"#FF6B6B"},
+  {name:"수학", color:"#4D96FF"},
+  {name:"영어", color:"#52C41A"},
+  {name:"탐구1", color:"#B37FEB"},
+  {name:"탐구2", color:"#36CFC9"},
+];
+const DEFAULTS = { sessions:[], subjects:DEFAULT_SUBJECTS, settings:{dailyGoalMin:360, examDate:"2026-11-19"} };
+
+const KEY = "studydata_v1";
+let storageOK = true;
+function load(){
+  try{ const v = localStorage.getItem(KEY); if(v) return {...DEFAULTS, ...JSON.parse(v)}; }
+  catch(e){ storageOK = false; }
+  return JSON.parse(JSON.stringify(DEFAULTS));
+}
+function save(){
+  try{ localStorage.setItem(KEY, JSON.stringify(data)); }
+  catch(e){ storageOK = false; }
+}
+
+let data = load();
+// runtime (not saved)
+let activeSubject = null, running = false, startTime = 0, elapsed = 0, showSettings = false, manualMin = "";
+let tickTimer = null;
+
+const pad = n => String(n).padStart(2,"0");
+const dateStr = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+const todayStr = () => dateStr(new Date());
+function fmtHM(sec){ const h=Math.floor(sec/3600), m=Math.floor((sec%3600)/60); return h===0?`${m}m`:`${h}h ${pad(m)}m`; }
+function fmtClock(sec){ return `${pad(Math.floor(sec/3600))}:${pad(Math.floor((sec%3600)/60))}:${pad(sec%60)}`; }
+const subjColor = name => (data.subjects.find(s=>s.name===name)||{}).color || C_SUB;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+function startTimer(){ if(!activeSubject) return; running=true; startTime=Date.now(); elapsed=0;
+  tickTimer=setInterval(()=>{ elapsed=Math.floor((Date.now()-startTime)/1000); render(); },500); render(); }
+function stopTimer(){ clearInterval(tickTimer); running=false;
+  const sec=Math.floor((Date.now()-startTime)/1000);
+  if(sec>=1){ data.sessions.push({id:Date.now(), subject:activeSubject, seconds:sec, date:todayStr()}); save(); }
+  elapsed=0; render(); }
+function addManual(){ const min=parseInt(manualMin,10); if(!activeSubject||!min||min<=0) return;
+  data.sessions.push({id:Date.now(), subject:activeSubject, seconds:min*60, date:todayStr()}); manualMin=""; save(); render(); }
+function delSession(id){ data.sessions=data.sessions.filter(s=>s.id!==id); save(); render(); }
+function pickSubject(n){ if(running) return; activeSubject=n; render(); }
+function setGoal(v){ data.settings.dailyGoalMin=Math.max(1,parseInt(v,10)||0); save(); render(); }
+function setExam(v){ data.settings.examDate=v; save(); render(); }
+
+function render(){
+  const today = todayStr();
+  const todaySessions = data.sessions.filter(s=>s.date===today);
+  const todaySec = todaySessions.reduce((a,s)=>a+s.seconds,0);
+  const goalSec = data.settings.dailyGoalMin*60;
+  const liveSec = todaySec + (running?elapsed:0);
+  const pct = Math.min(100, Math.round((liveSec/goalSec)*100));
+
+  const dayHas = d => data.sessions.some(s=>s.date===d && s.seconds>0);
+  let streak=0; { const cur=new Date(); if(!dayHas(today)) cur.setDate(cur.getDate()-1);
+    while(dayHas(dateStr(cur))){ streak++; cur.setDate(cur.getDate()-1); } }
+
+  const week=[]; for(let i=6;i>=0;i--){ const d=new Date(); d.setDate(d.getDate()-i); const ds=dateStr(d);
+    let sec=data.sessions.filter(s=>s.date===ds).reduce((a,s)=>a+s.seconds,0);
+    if(ds===today&&running) sec+=elapsed;
+    week.push({lab:["일","월","화","수","목","금","토"][d.getDay()], h:sec/3600, today:ds===today}); }
+  const weekTotal = week.reduce((a,w)=>a+w.h,0);
+  const maxH = Math.max(1, ...week.map(w=>w.h));
+
+  const ws=new Date(); ws.setDate(ws.getDate()-6); const wss=dateStr(ws);
+  let bySubject = data.subjects.map(sub=>{ let sec=data.sessions.filter(s=>s.subject===sub.name&&s.date>=wss).reduce((a,s)=>a+s.seconds,0);
+    if(running&&activeSubject===sub.name) sec+=elapsed; return {...sub, sec}; }).filter(s=>s.sec>0).sort((a,b)=>b.sec-a.sec);
+  const subjTotal = bySubject.reduce((a,s)=>a+s.sec,0);
+
+  const dday = Math.ceil((new Date(data.settings.examDate+"T00:00:00")-new Date(today+"T00:00:00"))/86400000);
+
+  let h = "";
+
+  if(!storageOK){
+    h += `<div class="warn">⚠️ 지금 보고 있는 화면에선 저장이 안 돼요. 이 파일을 <b>다운로드해서 폰·PC 브라우저로 열면</b> 기록이 그 기기에 계속 저장됩니다.</div>`;
+  }
+
+  // header
+  h += `<div class="row" style="margin-bottom:18px">
+    <div><div class="eyebrow">작전명 · 관악</div><h1>공부 등반 로그</h1></div>
+    <button class="dday" onclick="showSettings=!showSettings;render()"><b>D-${dday}</b><span>수능까지</span></button>
+  </div>`;
+
+  // hero
+  h += `<div class="card hero">
+    <div class="muted" style="margin-bottom:4px">오늘 누적</div>
+    <div style="display:flex;align-items:baseline"><span class="big tnum">${fmtHM(liveSec)}</span>${running?'<span class="live"></span>':''}</div>
+    <div style="margin-top:18px">
+      <div class="track"><div class="fill" style="width:${pct}%"></div></div>
+      <div class="row" style="margin-top:7px;font-size:12px;color:var(--sub)">
+        <span>목표 ${Math.floor(data.settings.dailyGoalMin/60)}h ${pad(data.settings.dailyGoalMin%60)}m</span>
+        <span style="font-weight:700;color:${pct>=100?'var(--gold)':'var(--sub)'}">${pct}%${pct>=100?' 등정 🏔':''}</span>
+      </div>
+    </div>
+    <div style="display:flex;gap:22px;margin-top:18px;padding-top:16px;border-top:1px solid var(--border)">
+      <div><div style="font-size:22px;font-weight:800;color:${streak>0?'var(--gold)':'var(--sub)'}">🔥 ${streak}</div><div class="muted" style="font-size:11px">연속 기록일</div></div>
+      <div><div style="font-size:22px;font-weight:800">${weekTotal.toFixed(1)}h</div><div class="muted" style="font-size:11px">이번 주 누적</div></div>
+    </div>
+  </div>`;
+
+  // timer
+  h += `<div class="card"><div class="label">과목 선택 후 기록 시작</div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px">`;
+  data.subjects.forEach(s=>{ const on=activeSubject===s.name;
+    h += `<button class="chip" onclick="pickSubject('${esc(s.name)}')" style="border-color:${on?s.color:'var(--border)'};background:${on?s.color+'22':'transparent'};color:${on?s.color:'var(--sub)'};opacity:${running&&!on?0.4:1}">${esc(s.name)}</button>`; });
+  h += `</div>`;
+  if(running){
+    h += `<div style="text-align:center">
+      <div style="font-size:13px;font-weight:700;color:${subjColor(activeSubject)};margin-bottom:4px">${esc(activeSubject)}</div>
+      <div class="tnum" style="font-size:40px;font-weight:800;letter-spacing:-1px;margin-bottom:14px">${fmtClock(elapsed)}</div>
+      <button class="btn btn-go" onclick="stopTimer()">정지하고 저장</button></div>`;
+  } else {
+    h += `<button class="btn ${activeSubject?'btn-go':'btn-off'}" onclick="startTimer()">▶ 시작</button>
+      <div style="display:flex;gap:8px;margin-top:10px">
+        <input type="number" inputmode="numeric" placeholder="분 단위 직접 추가" value="${manualMin}" oninput="manualMin=this.value" style="flex:1" />
+        <button class="chip" onclick="addManual()" style="white-space:nowrap;padding:11px 16px">추가</button>
+      </div>`;
+  }
+  h += `</div>`;
+
+  // week chart
+  h += `<div class="card"><div class="label">최근 7일</div>`;
+  if(weekTotal===0){ h += `<div class="muted" style="text-align:center;padding:20px 0">아직 기록이 없어. 위에서 첫 세션을 시작해봐.</div>`; }
+  else {
+    h += `<div class="bars">`;
+    week.forEach(w=>{ const ph=Math.round((w.h/maxH)*100); h += `<div class="bcol">
+      <div class="bval">${w.h>0?w.h.toFixed(1):''}</div>
+      <div class="bbar" style="height:${w.h>0?Math.max(4,ph):0}%;background:${w.today?'var(--gold)':'var(--track)'}"></div>
+      <div class="blab">${w.lab}</div></div>`; });
+    h += `</div>`;
+  }
+  h += `</div>`;
+
+  // subject breakdown
+  if(bySubject.length){
+    h += `<div class="card"><div class="label">과목별 · 이번 주</div>`;
+    bySubject.forEach(s=>{ const p=Math.round((s.sec/subjTotal)*100); h += `<div style="margin-bottom:12px">
+      <div class="row" style="font-size:13px;margin-bottom:5px"><span style="font-weight:600">${esc(s.name)}</span><span class="muted">${fmtHM(s.sec)} · ${p}%</span></div>
+      <div class="track" style="height:8px"><div style="width:${p}%;height:100%;background:${s.color};border-radius:99px"></div></div></div>`; });
+    h += `</div>`;
+  }
+
+  // today's sessions
+  if(todaySessions.length){
+    h += `<div class="card"><div class="label">오늘 기록</div>`;
+    todaySessions.slice().reverse().forEach(s=>{ h += `<div class="row" style="padding:8px 0;border-bottom:1px solid var(--border)">
+      <div style="display:flex;align-items:center;gap:9px"><span class="dot" style="background:${subjColor(s.subject)}"></span><span style="font-size:14px">${esc(s.subject)}</span></div>
+      <div style="display:flex;align-items:center;gap:14px"><span class="muted tnum" style="font-size:14px">${fmtHM(s.seconds)}</span><button class="del" onclick="delSession(${s.id})">×</button></div></div>`; });
+    h += `</div>`;
+  }
+
+  // settings
+  if(showSettings){
+    h += `<div class="card"><div class="label">설정</div>
+      <label class="muted" style="display:block;margin-bottom:6px">하루 목표 (분)</label>
+      <input type="number" value="${data.settings.dailyGoalMin}" onchange="setGoal(this.value)" style="margin-bottom:14px" />
+      <label class="muted" style="display:block;margin-bottom:6px">수능 날짜</label>
+      <input type="date" value="${data.settings.examDate}" onchange="setExam(this.value)" /></div>`;
+  }
+
+  h += `<div style="text-align:center;font-size:11px;color:var(--sub);margin-top:8px">기록은 이 기기에 자동 저장돼 · 닫았다 켜도 남아있어</div>`;
+
+  document.getElementById("app").innerHTML = h;
+}
+render();
+</script>
+</body>
+</html>
