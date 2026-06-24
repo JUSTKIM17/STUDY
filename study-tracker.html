@@ -41,10 +41,20 @@
   .blab{font-size:12px; color:var(--sub);}
   .dot{width:9px; height:9px; border-radius:99px; display:inline-block;}
   .del{background:none; border:none; color:var(--sub); cursor:pointer; font-size:18px; padding:0 2px;}
+  .iconbtn{background:none; border:none; color:var(--sub); cursor:pointer; font-size:15px; padding:3px 5px;}
+  .danger{width:100%; padding:13px; border-radius:12px; border:1px solid #6E2A2A; background:#2A1515; color:#FF8080; font-size:15px; font-weight:700; cursor:pointer;}
+  .daccord{padding:12px 0; border-bottom:1px solid var(--border); cursor:pointer;}
+  .mini{padding:10px 11px; border-radius:9px; border:1px solid var(--border); background:var(--bg); color:var(--text); font-size:14px; outline:none;}
+  select.mini{appearance:none; -webkit-appearance:none;}
+  .smallbtn{padding:11px 12px; border-radius:10px; border:none; font-size:14px; font-weight:700; cursor:pointer;}
   .muted{color:var(--sub); font-size:13px;}
   .warn{background:#3A2A12; border:1px solid var(--goldDim); color:var(--gold); border-radius:12px; padding:12px 14px; font-size:12.5px; margin-bottom:14px; line-height:1.5;}
   @keyframes pulse{0%,100%{opacity:1}50%{opacity:.3}}
   .live{width:9px; height:9px; border-radius:99px; background:var(--gold); animation:pulse 1.2s infinite; display:inline-block; margin-left:8px;}
+  .coinbar{display:flex; align-items:center; gap:10px; margin-bottom:16px;}
+  .coin{width:34px; height:34px; border-radius:50%; background:#19E3FF; color:#042430; display:flex; align-items:center; justify-content:center; font-weight:900; font-size:19px; box-shadow:0 0 14px #19E3FF, 0 0 5px #19E3FF;}
+  .coincount{font-size:21px; font-weight:800; color:#19E3FF; font-variant-numeric:tabular-nums; letter-spacing:-.5px;}
+  .coinunit{font-size:12px; color:var(--sub); font-weight:600; margin-left:-3px;}
   @media (prefers-reduced-motion: reduce){*{animation:none!important; transition:none!important;}}
 </style>
 </head>
@@ -77,6 +87,7 @@ function save(){
 let data = load();
 // runtime (not saved)
 let activeSubject = null, running = false, startTime = 0, elapsed = 0, showSettings = false, manualMin = "";
+let editingId = null, editSubject = "", editMin = "", expandedDate = "", confirmReset = false;
 let tickTimer = null;
 
 const pad = n => String(n).padStart(2,"0");
@@ -99,6 +110,16 @@ function delSession(id){ data.sessions=data.sessions.filter(s=>s.id!==id); save(
 function pickSubject(n){ if(running) return; activeSubject=n; render(); }
 function setGoal(v){ data.settings.dailyGoalMin=Math.max(1,parseInt(v,10)||0); save(); render(); }
 function setExam(v){ data.settings.examDate=v; save(); render(); }
+function toggleDate(d){ editingId=null; expandedDate=(expandedDate===d)?"__none__":d; render(); }
+function editSession(id){ const s=data.sessions.find(x=>x.id===id); if(!s) return;
+  editingId=id; editSubject=s.subject; editMin=String(Math.round(s.seconds/60)); render(); }
+function saveEdit(id){ const min=parseInt(editMin,10); if(!min||min<=0) return;
+  const s=data.sessions.find(x=>x.id===id); if(s){ s.subject=editSubject; s.seconds=min*60; }
+  editingId=null; save(); render(); }
+function cancelEdit(){ editingId=null; render(); }
+function askReset(){ confirmReset=true; render(); }
+function cancelReset(){ confirmReset=false; render(); }
+function doReset(){ data.sessions=[]; confirmReset=false; expandedDate="__none__"; save(); render(); }
 
 function render(){
   const today = todayStr();
@@ -125,12 +146,17 @@ function render(){
   const subjTotal = bySubject.reduce((a,s)=>a+s.sec,0);
 
   const dday = Math.ceil((new Date(data.settings.examDate+"T00:00:00")-new Date(today+"T00:00:00"))/86400000);
+  const totalAllSec = data.sessions.reduce((a,s)=>a+s.seconds,0) + (running?elapsed:0);
+  const coins = Math.floor(totalAllSec/300);
 
   let h = "";
 
   if(!storageOK){
     h += `<div class="warn">⚠️ 지금 보고 있는 화면에선 저장이 안 돼요. 이 파일을 <b>다운로드해서 폰·PC 브라우저로 열면</b> 기록이 그 기기에 계속 저장됩니다.</div>`;
   }
+
+  // coin bar
+  h += `<div class="coinbar"><span class="coin">P</span><span class="coincount">${coins.toLocaleString()}</span></div>`;
 
   // header
   h += `<div class="row" style="margin-bottom:18px">
@@ -197,12 +223,48 @@ function render(){
     h += `</div>`;
   }
 
-  // today's sessions
-  if(todaySessions.length){
-    h += `<div class="card"><div class="label">오늘 기록</div>`;
-    todaySessions.slice().reverse().forEach(s=>{ h += `<div class="row" style="padding:8px 0;border-bottom:1px solid var(--border)">
-      <div style="display:flex;align-items:center;gap:9px"><span class="dot" style="background:${subjColor(s.subject)}"></span><span style="font-size:14px">${esc(s.subject)}</span></div>
-      <div style="display:flex;align-items:center;gap:14px"><span class="muted tnum" style="font-size:14px">${fmtHM(s.seconds)}</span><button class="del" onclick="delSession(${s.id})">×</button></div></div>`; });
+  // 기록 보관함
+  const allDates = [...new Set(data.sessions.map(s=>s.date))].sort().reverse();
+  if(allDates.length){
+    const yd=new Date(); yd.setDate(yd.getDate()-1); const ydStr=dateStr(yd);
+    const dowK=["일","월","화","수","목","금","토"];
+    h += `<div class="card"><div class="label">기록 보관함</div>`;
+    allDates.forEach(d=>{
+      const sess = data.sessions.filter(x=>x.date===d).sort((a,b)=>b.id-a.id);
+      const daySec = sess.reduce((a,x)=>a+x.seconds,0);
+      const open = expandedDate===d;
+      let lab;
+      if(d===today) lab="오늘";
+      else if(d===ydStr) lab="어제";
+      else { const dt=new Date(d+"T00:00:00"); lab=`${dt.getMonth()+1}월 ${dt.getDate()}일 (${dowK[dt.getDay()]})`; }
+      h += `<div class="daccord" onclick="toggleDate('${d}')"><div class="row">
+        <span style="font-weight:600;font-size:14px">${lab}</span>
+        <span class="muted tnum">${fmtHM(daySec)} <span style="color:var(--sub);margin-left:2px">${open?'▾':'▸'}</span></span>
+      </div></div>`;
+      if(open){
+        sess.forEach(s=>{
+          if(editingId===s.id){
+            h += `<div style="padding:11px 0;border-bottom:1px solid var(--border)">
+              <div style="display:flex;gap:8px;margin-bottom:8px">
+                <select class="mini" onchange="editSubject=this.value" style="flex:1">${data.subjects.map(sub=>`<option value="${esc(sub.name)}" ${sub.name===editSubject?'selected':''}>${esc(sub.name)}</option>`).join('')}</select>
+                <input class="mini" type="number" inputmode="numeric" value="${editMin}" oninput="editMin=this.value" style="width:96px" placeholder="분" />
+              </div>
+              <div style="display:flex;gap:8px">
+                <button class="smallbtn" onclick="saveEdit(${s.id})" style="background:var(--gold);color:#1A1205;flex:1">저장</button>
+                <button class="smallbtn" onclick="cancelEdit()" style="background:var(--surface2);color:var(--sub);flex:1">취소</button>
+              </div></div>`;
+          } else {
+            h += `<div class="row" style="padding:9px 0 9px 8px;border-bottom:1px solid var(--border)">
+              <div style="display:flex;align-items:center;gap:9px"><span class="dot" style="background:${subjColor(s.subject)}"></span><span style="font-size:14px">${esc(s.subject)}</span></div>
+              <div style="display:flex;align-items:center;gap:4px">
+                <span class="muted tnum" style="font-size:14px;margin-right:6px">${fmtHM(s.seconds)}</span>
+                <button class="iconbtn" onclick="editSession(${s.id})">✎</button>
+                <button class="iconbtn" onclick="delSession(${s.id})" style="font-size:18px">×</button>
+              </div></div>`;
+          }
+        });
+      }
+    });
     h += `</div>`;
   }
 
@@ -212,13 +274,25 @@ function render(){
       <label class="muted" style="display:block;margin-bottom:6px">하루 목표 (분)</label>
       <input type="number" value="${data.settings.dailyGoalMin}" onchange="setGoal(this.value)" style="margin-bottom:14px" />
       <label class="muted" style="display:block;margin-bottom:6px">수능 날짜</label>
-      <input type="date" value="${data.settings.examDate}" onchange="setExam(this.value)" /></div>`;
+      <input type="date" value="${data.settings.examDate}" onchange="setExam(this.value)" />
+      <div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--border)">`;
+    if(confirmReset){
+      h += `<div style="font-size:13px;color:#FF8080;margin-bottom:10px;line-height:1.5">정말 전체 기록을 삭제할까? 되돌릴 수 없어.</div>
+        <div style="display:flex;gap:8px">
+          <button class="smallbtn" onclick="doReset()" style="background:#6E2A2A;color:#fff;flex:1;padding:13px">네, 전부 삭제</button>
+          <button class="smallbtn" onclick="cancelReset()" style="background:var(--surface2);color:var(--text);flex:1;padding:13px">취소</button>
+        </div>`;
+    } else {
+      h += `<button class="danger" onclick="askReset()">전체 기록 초기화</button>`;
+    }
+    h += `</div></div>`;
   }
 
   h += `<div style="text-align:center;font-size:11px;color:var(--sub);margin-top:8px">기록은 이 기기에 자동 저장돼 · 닫았다 켜도 남아있어</div>`;
 
   document.getElementById("app").innerHTML = h;
 }
+expandedDate = todayStr();
 render();
 </script>
 </body>
